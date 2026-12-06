@@ -50,36 +50,50 @@
 
 
 
-// /lib/sendOtp.js
-import emailjs from 'emailjs-com';
+import emailjs from '@emailjs/browser';
 
-// Generate and send OTP via EmailJS
+const OTP_EXPIRY_MS = 5 * 60 * 1000;
+
+const createOtp = () => {
+  const values = new Uint32Array(1);
+  window.crypto.getRandomValues(values);
+  return (100000 + (values[0] % 900000)).toString();
+};
+
 export const sendOtp = async (userEmail) => {
   try {
-    // ✅ Generate random 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    if (!userEmail) {
+      return { success: false, message: 'Email address is required.' };
+    }
 
-    // ✅ Store OTP temporarily in localStorage (or you can use Supabase if needed)
+    const otp = createOtp();
+    const expiryTime = Date.now() + OTP_EXPIRY_MS;
+
     localStorage.setItem('pendingOtp', otp);
-    localStorage.setItem('otpExpiry', Date.now() + 5 * 60 * 1000); // expires in 5 mins
+    localStorage.setItem('otpExpiry', expiryTime.toString());
 
-    // ✅ Send OTP through EmailJS
     const result = await emailjs.send(
-      import.meta.env.VITE_EMAILJS_SERVICE_ID,   // your Service ID
-      import.meta.env.VITE_EMAILJS_TEMPLATE_ID,  // your Template ID
+      import.meta.env.VITE_EMAILJS_SERVICE_ID,
+      import.meta.env.VITE_EMAILJS_TEMPLATE_ID,
       {
         to_email: userEmail,
+        to_name: userEmail.split('@')[0],
         otp_code: otp,
+        expiry_minutes: '5',
+        brand_name: 'Federal Edge Finance',
+        support_email: 'support@firstedgeapp.online',
+        text_message: `Your Federal Edge Finance verification code is ${otp}. It expires in 5 minutes.`,
       },
-      import.meta.env.VITE_EMAILJS_PUBLIC_KEY    // your Public Key
+      {
+        publicKey: import.meta.env.VITE_EMAILJS_PUBLIC_KEY,
+      }
     );
 
-    console.log('EmailJS result:', result.text);
-
-    return { success: true, message: 'OTP sent successfully' };
-
+    return { success: true, message: 'OTP sent successfully', result };
   } catch (error) {
     console.error('Error sending OTP with EmailJS:', error);
+    localStorage.removeItem('pendingOtp');
+    localStorage.removeItem('otpExpiry');
     return { success: false, message: 'Failed to send OTP. Try again.' };
   }
 };
