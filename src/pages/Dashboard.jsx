@@ -11,10 +11,27 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp
 import ProfileSection from '@/components/ProfileSection.jsx';
 import SupportSection from '@/components/SupportSection';
 import { useToast } from '@/hooks/use-toast';
-import { Home, CreditCard, ArrowDownToLine, ArrowUpFromLine, Send, User, HelpCircle, LogOut, Bell, Eye, EyeOff, Gift, Settings, Copy, Check } from 'lucide-react';
+import { Home, CreditCard, ArrowDownToLine, ArrowUpFromLine, Send, User, HelpCircle, LogOut, Bell, Eye, EyeOff, Gift, Settings, Copy, Check, Wallet, PiggyBank } from 'lucide-react';
 import supabase from  '../lib/supabaseClient';
-import { data } from 'autoprefixer';
 import ChequeDepositForm from '@/components/ChequeDepositForm';
+import './Dashboard.css';
+
+const creditTransactionTypes = new Set(['credit', 'deposit', 'cheque_deposit']);
+const debitTransactionTypes = new Set(['debit', 'withdraw', 'withdrawal', 'transfer']);
+
+const getTransactionPresentation = (transaction) => {
+  const type = String(transaction?.type ?? '').trim().toLowerCase();
+  const isCredit = creditTransactionTypes.has(type)
+    || (!debitTransactionTypes.has(type) && Number(transaction?.amount) > 0);
+
+  return {
+    sign: isCredit ? '+' : '-',
+    amountClass: isCredit ? 'federal-transaction-credit' : 'federal-transaction-debit',
+    typeLabel: isCredit ? 'Credit' : 'Debit',
+    typeBadgeClass: isCredit ? 'federal-transaction-type-credit' : 'federal-transaction-type-debit',
+  };
+};
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -216,7 +233,6 @@ const Dashboard = () => {
 
     fetchBalances();
     fetchTransactions();
-    setBalance(data[0]);
     fetchName();
     fetchAccountNumber();
 
@@ -323,15 +339,21 @@ const Dashboard = () => {
   if (!userSession) {
     return <div>Loading...</div>;
   }
-  // const checking = balance?.checking_account_balance  ?? 0;
-  // const savings = balance?.savings_account_balance  ?? 0;
+  const checkingBalance = Number(balance?.checking_account_balance ?? balance?.checking ?? 0) || 0;
+  const savingsBalance = Number(balance?.savings_account_balance ?? balance?.savings ?? 0) || 0;
+  const totalBalance = checkingBalance + savingsBalance;
+  const formatCurrency = (amount) => `$${amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
   return(
-    <div className="min-h-screen bg-background pb-20 md:pb-0">
+    <div className="federal-dashboard min-h-screen bg-background pb-20 md:pb-0">
       {/* Top Bar */}
-        <header className="bg-card border-b px-4 py-3 md:py-4 flex items-center justify-between">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-base md:text-xl font-semibold text-primary truncate">Welcome back, {userName.split(' ')[0]}!</h1>
-            <p className="text-xs md:text-sm text-muted-foreground">Account: {accountNumber}</p>
+        <header className="federal-dashboard-header">
+          <div className="federal-dashboard-heading">
+            <p className="federal-dashboard-eyebrow">Personal banking</p>
+            <h1>Dashboard</h1>
+            <p className="federal-dashboard-welcome">Welcome back, {userName.split(' ')[0]} <span aria-hidden="true">·</span> Account {accountNumber}</p>
           </div>
 
           {/* Profile avatar with preview + change (saves to & retrieves from Supabase) */}
@@ -522,9 +544,11 @@ const Dashboard = () => {
           </div>
         </header>
 
-        <div className="flex">
+        <div className="federal-dashboard-layout">
           {/* Desktop Sidebar */}
-        <aside className="hidden md:block w-64 bg-card border-r min-h-screen p-4">
+        <aside className="federal-dashboard-sidebar hidden md:block">
+          <div className="federal-dashboard-brand"><span className="federal-dashboard-brand-mark" aria-hidden="true">F</span><span>Federal Edge Finance</span></div>
+          <p className="federal-dashboard-nav-label">Banking</p>
           <div className="space-y-2">
             {sidebarItems.map(item => <Button key={item.id} variant={activeTab === item.id ? "secondary" : "ghost"} className="w-full justify-start" onClick={() => setActiveTab(item.id)}>
                 <item.icon className="h-4 w-4 mr-2" />
@@ -534,78 +558,77 @@ const Dashboard = () => {
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 p-3 md:p-6 max-w-full overflow-x-hidden">
+        <main className="federal-dashboard-main flex-1 max-w-full overflow-x-hidden">
           {activeTab === 'home' && <div className="space-y-4 md:space-y-6">
               {/* Referral Stats */}
               
 
-              {/* Account Balances */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Card>
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <CardTitle className="text-base md:text-lg">Checking Account</CardTitle>
-                        <CardDescription className="text-xs md:text-sm">Daily spending</CardDescription>
-                      </div>
-                      <Button variant="ghost" size="icon" onClick={() => setShowBalance(!showBalance)}>
-                        {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              <section className="federal-balance-section" aria-label="Account balances">
+                <div className="federal-balance-grid">
+                  <article className="federal-balance-card federal-total-balance">
+                    <div className="federal-balance-card-top">
+                      <span className="federal-balance-label">Total balance</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="federal-balance-visibility"
+                        onClick={() => setShowBalance(!showBalance)}
+                        aria-label={showBalance ? 'Hide account balances' : 'Show account balances'}
+                        aria-pressed={!showBalance}
+                      >
+                        {showBalance ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                       </Button>
                     </div>
-                  </CardHeader>
-                  <CardContent className="pt-0">
-                    <div className="text-xl md:text-2xl font-bold text-primary">
-                      {showBalance ? `$${balance?.checking_account_balance?.toLocaleString() || 0}` : '••••••'}
+                    <div>
+                      <p className="federal-balance-amount">{showBalance ? formatCurrency(totalBalance) : '••••••'}</p>
+                      <p className="federal-balance-caption">Checking and savings combined</p>
                     </div>
-                  </CardContent> 
-                </Card>
-
-                <Card>
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <CardTitle className="text-base md:text-lg">Savings Account</CardTitle>
-                        <CardDescription className="text-xs md:text-sm">Long-term savings</CardDescription>
-                      </div>
-                      <Button variant="ghost" size="icon" onClick={() => setShowBalance(!showBalance)}>
-                        {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </Button>
+                  </article>
+                  <article className="federal-balance-card">
+                    <div className="federal-balance-card-top">
+                      <span className="federal-balance-label">Checking account</span>
+                      <span className="federal-balance-icon"><Wallet aria-hidden="true" /></span>
                     </div>
-                  </CardHeader>
-                  <CardContent className="pt-0">
-                    <div className="text-xl md:text-2xl font-bold text-primary">
-                      {showBalance ? `$${balance?.savings_account_balance?.toLocaleString() || 0}` : '••••••'}
+                    <div>
+                      <p className="federal-balance-amount">{showBalance ? formatCurrency(checkingBalance) : '••••••'}</p>
+                      <p className="federal-balance-caption">Everyday spending</p>
                     </div>
-                  </CardContent>
-                </Card>
-              </div>
+                  </article>
+                  <article className="federal-balance-card">
+                    <div className="federal-balance-card-top">
+                      <span className="federal-balance-label">Savings account</span>
+                      <span className="federal-balance-icon"><PiggyBank aria-hidden="true" /></span>
+                    </div>
+                    <div>
+                      <p className="federal-balance-amount">{showBalance ? formatCurrency(savingsBalance) : '••••••'}</p>
+                      <p className="federal-balance-caption">Long-term savings</p>
+                    </div>
+                  </article>
+                </div>
+              </section>
 
               {/* Quick Actions */}
-              <div className="grid grid-cols-2 md:grid-cols-2 gap-3 md:gap-4">
-                <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={handleDepositClick}>
-                  <CardContent className="p-3 md:p-6 text-center">
-                    <ArrowDownToLine className="h-6 w-6 md:h-8 md:w-8 mx-auto mb-2 text-banking-blue" />
-                    <h3 className="text-sm md:text-base font-semibold">Deposit</h3>
-                    <p className="text-xs md:text-sm text-muted-foreground">Add money</p>
-                  </CardContent>
-                </Card>
-
-                <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => navigate('/withdraw')}>
-                  <CardContent className="p-3 md:p-6 text-center">
-                    <ArrowUpFromLine className="h-6 w-6 md:h-8 md:w-8 mx-auto mb-2 text-banking-orange" />
-                    <h3 className="text-sm md:text-base font-semibold">Withdraw</h3>
-                    <p className="text-xs md:text-sm text-muted-foreground">Transfer out</p>
-                  </CardContent>
-                </Card>
-
-                <Card className="cursor-pointer hover:shadow-md transition-shadow col-span-2 md:col-span-1" onClick={() => navigate('/transfer')}>
-                  <CardContent className="p-3 md:p-6 text-center">
-                    <Send className="h-6 w-6 md:h-8 md:w-8 mx-auto mb-2 text-primary" />
-                    <h3 className="text-sm md:text-base font-semibold">Transfer</h3>
-                    <p className="text-xs md:text-sm text-muted-foreground">Send money</p>
-                  </CardContent>
-                </Card>
-              </div>
+              <section className="federal-quick-actions" aria-labelledby="federal-quick-actions-title">
+                <div className="federal-section-heading">
+                  <h2 id="federal-quick-actions-title">Quick actions</h2>
+                  <p>Move money and manage your day-to-day banking</p>
+                </div>
+                <div className="federal-action-grid">
+                  <button type="button" className="federal-action-card" onClick={handleDepositClick}>
+                    <span className="federal-action-icon"><ArrowDownToLine aria-hidden="true" /></span>
+                    <span className="federal-action-label">Add money</span>
+                  </button>
+                  <button type="button" className="federal-action-card" onClick={() => navigate('/transfer')}>
+                    <span className="federal-action-icon"><Send aria-hidden="true" /></span>
+                    <span className="federal-action-label">Send money</span>
+                  </button>
+                  <button type="button" className="federal-action-card" onClick={() => navigate('/withdraw')}>
+                    <span className="federal-action-icon"><ArrowUpFromLine aria-hidden="true" /></span>
+                    <span className="federal-action-label">Cash out / withdraw</span>
+                  </button>
+                </div>
+              </section>
 
               {/* Virtual Card Display */}
               <Card>
@@ -662,16 +685,11 @@ const Dashboard = () => {
                 </TableHeader>
                 <TableBody>
                   {transactions.slice(0, 5).map(transaction => {
-                    // normalize type for reliable matching
-                    const type = (transaction.type || '').toLowerCase();
-                    const positiveTypes = ['credit', 'deposit', 'cheque_deposit'];
-                    const negativeTypes = ['debit', 'withdraw', 'withdrawal', 'transfer'];
-                    const sign = positiveTypes.includes(type) ? '+' : (negativeTypes.includes(type) ? '-' : (transaction.amount > 0 ? '+' : '-'));
-                    const colorClass = sign === '+' ? 'text-banking-blue' : 'text-banking-orange';
+                    const { sign, amountClass } = getTransactionPresentation(transaction);
                     return (
                       <TableRow key={transaction.id}>
                         <TableCell className="text-xs md:text-sm">{transaction.note}</TableCell>
-                        <TableCell className={`text-xs md:text-sm ${colorClass}`}>
+                        <TableCell className={`text-xs md:text-sm ${amountClass}`}>
                         {sign}${Math.abs(transaction.amount).toLocaleString()}
                         </TableCell>
                         <TableCell className="text-xs md:text-sm hidden md:table-cell">{transaction.date}</TableCell>
@@ -761,11 +779,7 @@ const Dashboard = () => {
                 </TableHeader>
                 <TableBody>
                   {transactions.map(transaction => {
-                    const type = (transaction.type || '').toLowerCase();
-                    const positiveTypes = ['credit', 'deposit', 'cheque_deposit'];
-                    const negativeTypes = ['debit', 'withdraw', 'withdrawal', 'transfer'];
-                    const sign = positiveTypes.includes(type) ? '+' : (negativeTypes.includes(type) ? '-' : (transaction.amount > 0 ? '+' : '-'));
-                    const colorClass = sign === '+' ? 'text-banking-blue' : 'text-banking-orange';
+                    const { sign, amountClass, typeLabel, typeBadgeClass } = getTransactionPresentation(transaction);
                     return (
                       <TableRow key={transaction.id}>
                         <TableCell className="">
@@ -778,11 +792,11 @@ const Dashboard = () => {
 
                         <TableCell className="text-xs md:text-sm">{transaction.note}</TableCell>
                         <TableCell className="text-xs md:text-sm hidden md:table-cell">
-                          <Badge variant={transaction.type === 'credit' ? 'default' : 'secondary'} className="text-xs">
-                          {transaction.type === 'credit' ? 'Credit' : 'Debit'}
+                          <Badge variant="outline" className={`text-xs ${typeBadgeClass}`}>
+                          {typeLabel}
                           </Badge>
                         </TableCell>
-                        <TableCell className={`text-xs md:text-sm ${colorClass}`}>
+                        <TableCell className={`text-xs md:text-sm ${amountClass}`}>
                           {sign}${Math.abs(transaction.amount).toLocaleString()} 
                         </TableCell>
                         <TableCell>
