@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
@@ -32,6 +32,49 @@ const getTransactionPresentation = (transaction) => {
   };
 };
 
+const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_PROFILE_IMAGE_DATA_URL_LENGTH = 1024 * 1024;
+const MAX_PROFILE_IMAGE_EDGE = 512;
+
+const optimizeProfileImage = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+
+  reader.onerror = () => reject(new Error('Unable to read the selected image.'));
+  reader.onload = () => {
+    const image = new Image();
+    image.onerror = () => reject(new Error('The selected file is not a supported image.'));
+    image.onload = () => {
+      try {
+        const longestEdge = Math.max(image.naturalWidth, image.naturalHeight);
+        if (!longestEdge) {
+          reject(new Error('The selected image has invalid dimensions.'));
+          return;
+        }
+
+        const scale = Math.min(1, MAX_PROFILE_IMAGE_EDGE / longestEdge);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('Unable to process the selected image.'));
+          return;
+        }
+
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      } catch (error) {
+        reject(error);
+      }
+    };
+
+    image.src = typeof reader.result === 'string' ? reader.result : '';
+  };
+  reader.readAsDataURL(file);
+});
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -40,6 +83,7 @@ const Dashboard = () => {
   } = useToast();
   const [userSession, setUserSession] = useState(null);
   const [showBalance, setShowBalance] = useState(true);
+  const [showProfileDialog, setShowProfileDialog] = useState(false);
   const [activeTab, setActiveTab] = useState('home');
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [depositMethod, setDepositMethod] = useState('wire');
@@ -59,6 +103,8 @@ const Dashboard = () => {
   });
   const [userName, setUserName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
+  const [profileImage, setProfileImage] = useState('');
+  const [profileImageSaving, setProfileImageSaving] = useState(false);
 
   useEffect(() => {
     if (location.state?.openSupport) {
@@ -245,6 +291,117 @@ const Dashboard = () => {
     // }
     // setUserSession(sessionData);
   }, []);
+
+  useEffect(() => {
+    const email = userSession?.email;
+    if (!email) return undefined;
+
+    let active = true;
+    const loadProfileImage = async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_my_profile_image');
+
+        if (error) throw error;
+        if (active) setProfileImage(data || '');
+      } catch (error) {
+        console.error('Error fetching profile image', error);
+        if (active) {
+          toast({
+            title: 'Unable to load profile photo',
+            description: error.message || 'Please try again later.',
+            variant: 'destructive',
+          });
+        }
+      }
+    };
+
+    loadProfileImage();
+    return () => {
+      active = false;
+    };
+  }, [userSession?.email, toast]);
+
+  const handleProfileImageChange = async (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      toast({
+        title: 'Choose an image',
+        description: 'Select a supported image file for your profile photo.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (file.size > MAX_PROFILE_IMAGE_BYTES) {
+      toast({
+        title: 'Image is too large',
+        description: 'Choose an image smaller than 5 MB.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setProfileImageSaving(true);
+    try {
+      const imageDataUrl = await optimizeProfileImage(file);
+      if (imageDataUrl.length > MAX_PROFILE_IMAGE_DATA_URL_LENGTH) {
+        throw new Error('The optimized photo is too large. Please choose a different image.');
+      }
+
+      const { data, error } = await supabase.rpc('set_my_profile_image', {
+        p_profile_image: imageDataUrl,
+      });
+
+      if (error) throw error;
+
+      setProfileImage(data || imageDataUrl);
+      toast({
+        title: 'Profile photo updated',
+        description: 'Your new photo is saved to your account.',
+      });
+    } catch (error) {
+      console.error('Error saving profile image', error);
+      toast({
+        title: 'Unable to update profile photo',
+        description: error.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setProfileImageSaving(false);
+    }
+  };
+
+  const handleRemoveProfileImage = async () => {
+    if (!profileImage || profileImageSaving) return;
+
+    setProfileImageSaving(true);
+    try {
+      const { error } = await supabase.rpc('set_my_profile_image', {
+        p_profile_image: null,
+      });
+
+      if (error) throw error;
+
+      setProfileImage('');
+      toast({
+        title: 'Profile photo removed',
+        description: 'Your account now uses your initials.',
+      });
+    } catch (error) {
+      console.error('Error removing profile image', error);
+      toast({
+        title: 'Unable to remove profile photo',
+        description: error.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setProfileImageSaving(false);
+    }
+  };
+
   const handleLogout = () => {
     localStorage.removeItem('userSession');
     navigate('/');
@@ -346,6 +503,7 @@ const Dashboard = () => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+  const userInitials = userName.trim().split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join('').toUpperCase() || 'U';
   return(
     <div className="federal-dashboard min-h-screen bg-background pb-20 md:pb-0">
       {/* Top Bar */}
@@ -356,171 +514,72 @@ const Dashboard = () => {
             <p className="federal-dashboard-welcome">Welcome back, {userName.split(' ')[0]} <span aria-hidden="true">·</span> Account {accountNumber}</p>
           </div>
 
-          {/* Profile avatar with preview + change (saves to & retrieves from Supabase) */}
-          <details
-            className="relative profile-details"
-            onToggle={async (e) => {
-              try {
-              if (!e.currentTarget.open) return;
-              // fetch profile image from Supabase when opening
-              const session = userSession || JSON.parse(localStorage.getItem('userSession') || 'null');
-              if (!session?.email) return;
-              const { data, error } = await supabase
-                .from('accounts')
-                .select('profile_image')
-                .eq('email', session.email)
-                .single();
-              if (error && error.code !== 'PGRST116') {
-                console.error('Error fetching profile image', error);
-                return;
-              }
-              if (data?.profile_image) {
-                localStorage.setItem('profileImage', data.profile_image);
-                const thumb = document.getElementById('profile-img');
-                const big = document.getElementById('profile-large-img');
-                if (thumb) { thumb.src = data.profile_image; thumb.style.display = ''; }
-                if (big) { big.src = data.profile_image; big.style.display = ''; }
-              } else {
-                localStorage.removeItem('profileImage');
-                const thumb = document.getElementById('profile-img');
-                const big = document.getElementById('profile-large-img');
-                if (thumb) { thumb.removeAttribute('src'); thumb.style.display = 'none'; }
-                if (big) { big.removeAttribute('src'); big.style.display = 'none'; }
-              }
-              } catch (err) {
-              console.error('Failed to load profile image', err);
-              }
-            }}
-            >
-            <summary className="list-none">
-              <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            className="h-10 w-10 overflow-hidden rounded-full border border-border bg-primary/10 text-sm font-semibold text-primary"
+            aria-label="Open profile photo settings"
+            onClick={() => setShowProfileDialog(true)}
+          >
+            {profileImage ? (
               <img
-                id="profile-img"
-                src={typeof window !== 'undefined' ? (localStorage.getItem('profileImage') || '') : ''}
-                alt="Profile"
-                className="h-10 w-10 rounded-full object-cover cursor-pointer border"
-                onError={(e) => {
-                e.currentTarget.style.display = 'none';
-                }}
+                src={profileImage}
+                alt=""
+                className="h-full w-full object-cover"
+                onError={() => setProfileImage('')}
               />
-              {! (typeof window !== 'undefined' && localStorage.getItem('profileImage')) && (
-                <div className="h-10 w-10 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold">
-                {userName ? userName.split(' ').map(n=>n[0]).slice(0,2).join('') : 'U'}
+            ) : userInitials}
+          </button>
+
+          <Dialog open={showProfileDialog} onOpenChange={setShowProfileDialog}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Profile photo</DialogTitle>
+                <DialogDescription>
+                  Choose an image up to 5 MB. It will be optimized before saving to your account.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col items-center py-2" aria-busy={profileImageSaving}>
+                <div className="flex h-36 w-36 items-center justify-center overflow-hidden rounded-full border bg-primary/10 text-2xl font-bold text-primary">
+                  {profileImage ? (
+                    <img
+                      src={profileImage}
+                      alt={`${userName || 'Your'} profile`}
+                      className="h-full w-full object-cover"
+                      onError={() => setProfileImage('')}
+                    />
+                  ) : userInitials}
                 </div>
-              )}
-              </div>
-            </summary>
-
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-              <div className="bg-card rounded-lg w-full max-w-md p-5 relative">
-              <button
-                onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}
-                className="absolute top-3 right-3 text-sm text-muted-foreground"
-                aria-label="Close profile"
-              >
-                Close
-              </button>
-
-              <div className="flex flex-col items-center">
-                <img
-                id="profile-large-img"
-                src={typeof window !== 'undefined' ? (localStorage.getItem('profileImage') || '') : ''}
-                alt="Large profile"
-                className="h-36 w-36 rounded-full object-cover border"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                />
-
-                {! (typeof window !== 'undefined' && localStorage.getItem('profileImage')) && (
-                <div className="h-36 w-36 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-2xl">
-                  {userName ? userName.split(' ').map(n=>n[0]).slice(0,2).join('') : 'U'}
-                </div>
-                )}
-
                 <h3 className="mt-4 text-base font-semibold">{userName}</h3>
-                <p className="text-xs text-muted-foreground mt-1">Tap Change to upload a new profile picture</p>
 
-                {/* hidden file input */}
                 <input
-                id="profile-file"
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={async (e) => {
-                  try {
-                  const f = e.target.files && e.target.files[0];
-                  if (!f) return;
-                  const reader = new FileReader();
-                  reader.onload = async () => {
-                    try {
-                    const dataUrl = reader.result;
-                    // update Supabase accounts.profile_image column
-                    const session = userSession || JSON.parse(localStorage.getItem('userSession') || 'null');
-                    if (!session?.email) {
-                      console.warn('No session found - cannot save profile image to Supabase');
-                    } else {
-                      const { error } = await supabase
-                      .from('accounts')
-                      .update({ profile_image: dataUrl })
-                      .eq('email', session.email);
-                      if (error) {
-                      console.error('Error saving profile image to Supabase', error);
-                      }
-                    }
-                    // persist locally and update UI
-                    localStorage.setItem('profileImage', dataUrl);
-                    const thumb = document.getElementById('profile-img');
-                    const big = document.getElementById('profile-large-img');
-                    if (thumb) { thumb.src = dataUrl; thumb.style.display = ''; }
-                    if (big) { big.src = dataUrl; big.style.display = ''; }
-                    toast?.({ title: 'Profile updated', description: 'Your profile picture was updated.' });
-                    } catch (err) {
-                    console.error('Profile image save error', err);
-                    }
-                  };
-                  reader.readAsDataURL(f);
-                  } catch (err) {
-                  console.error('File read/upload error', err);
-                  } finally {
-                  e.target.value = '';
-                  }
-                }}
+                  id="profile-file"
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  disabled={profileImageSaving}
+                  onChange={handleProfileImageChange}
                 />
-
-                <div className="mt-4 flex gap-2 w-full">
-                <label htmlFor="profile-file" className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md border cursor-pointer text-sm">
-                  Change Photo
-                </label>
-                <button
-                  type="button"
-                  onClick={async () => {
-                  try {
-                    const session = userSession || JSON.parse(localStorage.getItem('userSession') || 'null');
-                    if (session?.email) {
-                    const { error } = await supabase
-                      .from('accounts')
-                      .update({ profile_image: null })
-                      .eq('email', session.email);
-                    if (error) console.error('Error removing profile image from Supabase', error);
-                    }
-                    localStorage.removeItem('profileImage');
-                    const thumb = document.getElementById('profile-img');
-                    const big = document.getElementById('profile-large-img');
-                    if (thumb) { thumb.removeAttribute('src'); thumb.style.display = 'none'; }
-                    if (big) { big.removeAttribute('src'); big.style.display = 'none'; }
-                    toast?.({ title: 'Removed', description: 'Profile image removed.' });
-                  } catch (err) {
-                    console.error('Remove profile image error', err);
-                  }
-                  }}
-                  className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md border text-sm"
-                >
-                  Remove
-                </button>
+                <div className="mt-4 flex w-full gap-2">
+                  <label
+                    htmlFor="profile-file"
+                    aria-disabled={profileImageSaving}
+                    className={`inline-flex flex-1 items-center justify-center rounded-md border px-3 py-2 text-sm ${profileImageSaving ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-muted'}`}
+                  >
+                    {profileImageSaving ? 'Saving…' : profileImage ? 'Change photo' : 'Upload photo'}
+                  </label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="flex-1"
+                    disabled={!profileImage || profileImageSaving}
+                    onClick={handleRemoveProfileImage}
+                  >
+                    Remove photo
+                  </Button>
                 </div>
               </div>
-              </div>
-            </div>
-          </details>
+            </DialogContent>
+          </Dialog>
 
           <div className="flex items-center space-x-2">
             {/* notifications button (kept for layout) */} 
